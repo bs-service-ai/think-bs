@@ -91,6 +91,13 @@
     <div class="dbody">
       <label class="f" for="fTitle">タイトル
         <input class="inp" id="fTitle" required maxlength="80" placeholder="例:手動ポンプのレバー改良案"></label>
+      <div class="f">
+        <div class="labelrow"><label for="fMemo">メモ</label>
+          <button type="button" class="mic" id="micBtn" aria-pressed="false" hidden>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="micText">音声入力</span></button>
+        </div>
+        <textarea class="inp" id="fMemo" placeholder="思いついたこと、気づいた点、次にやることなど"></textarea>
+      </div>
       <div class="two">
         <label class="f" for="fFolder">フォルダ
           <select class="inp" id="fFolder"></select></label>
@@ -103,13 +110,6 @@
       <div class="f"><span>画像(1件につき3枚まで)</span>
         <div class="imgslots" id="slots"></div>
         <p class="hint">「画像」はカメラや写真ライブラリから、「手書き」はペンや指で描けます。写真の「✎ 書き込み」で矢印や寸法を書き込めます。</p>
-      </div>
-      <div class="f">
-        <div class="labelrow"><label for="fMemo">メモ</label>
-          <button type="button" class="mic" id="micBtn" aria-pressed="false" hidden>
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg><span id="micText">音声入力</span></button>
-        </div>
-        <textarea class="inp" id="fMemo" placeholder="思いついたこと、気づいた点、次にやることなど"></textarea>
       </div>
       <div class="f"><span>タグ(Enterで追加)</span>
         <div class="chipsedit" id="tagEdit"><input id="fTag" list="tagList" placeholder="例:浄水器" aria-label="タグを追加"></div>
