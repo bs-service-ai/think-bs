@@ -71,6 +71,9 @@ const fmtDt = v => { const d = dtDate(v); return `${d.getFullYear()}/${two(d.get
 const fmtDtShort = v => { const d = dtDate(v); return `${d.getFullYear()}/${two(d.getMonth() + 1)}/${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
 const hm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
 const byId = id => S.ideas.find(i => i.id === id);
+const live = () => S.ideas.filter(i => !i.trashedAt);
+const TRASH = "__trash";
+const TRASH_DAYS = 30;
 const imgCache = new Map(); // 画像id → dataURL(表示用)
 
 async function saveMeta() {
@@ -93,8 +96,12 @@ async function init() {
   S.view = (await store.get("view")) || "card";
   S.sort = (await store.get("sort")) || "date";
   token = (await store.get("token")) || null;
+  S.draft = (await store.get("draft")) || null;
+  applyFont((await store.get("font")) || "m");
+  if (await purgeOld()) scheduleSync();
   render();
   setupAuth();
+  await handleLaunch();
   if ("serviceWorker" in navigator && location.protocol === "https:") {
     navigator.serviceWorker.register("sw.js").catch(() => {});
   }
@@ -107,13 +114,14 @@ function normalize(i) {
     related: Array.isArray(i.related) ? i.related : [],
     createdAt: i.createdAt || Date.now(), updatedAt: i.updatedAt || Date.now(),
     syncAt: i.syncAt || i.updatedAt || Date.now(),
-    dt: okDt(i.dt) ? i.dt : toDt(i.createdAt || Date.now())
+    dt: okDt(i.dt) ? i.dt : toDt(i.createdAt || Date.now()),
+    pinned: !!i.pinned, trashedAt: Number(i.trashedAt) > 0 ? Number(i.trashedAt) : null
   };
 }
 
 /* ---------- 一覧の描画 ---------- */
 function allTags() {
-  const m = new Map(); S.ideas.forEach(i => i.tags.forEach(t => m.set(t, (m.get(t) || 0) + 1)));
+  const m = new Map(); live().forEach(i => i.tags.forEach(t => m.set(t, (m.get(t) || 0) + 1)));
   return [...m.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], "ja"));
 }
 /* フォルダは最大5段。値は "親/子/孫" のように "/" でつないだ文字列で持つ */
@@ -128,7 +136,7 @@ const pretty = p => p.split(SEP).join(" › ");
 const inFolder = (i, f) => i.folder === f || i.folder.startsWith(f + SEP);
 const cleanName = v => v.replace(/[\/／]/g, " ").replace(/\s+/g, " ").trim();
 function folderList() {
-  const raw = [...new Set([...S.folders, ...S.ideas.map(i => i.folder)])];
+  const raw = [...new Set([...S.folders, ...live().map(i => i.folder)])];
   for (let k = 0; k < raw.length; k++) { const p = parentOf(raw[k]); if (p && !raw.includes(p)) raw.push(p); }
   const out = [];
   const walk = par => raw.filter(f => parentOf(f) === par).forEach(f => { out.push(f); walk(f); });
@@ -137,20 +145,23 @@ function folderList() {
 }
 function filtered() {
   const q = S.q.trim().toLowerCase();
-  return S.ideas.filter(i => (S.folder === "all" || inFolder(i, S.folder)) && (!S.tag || i.tags.includes(S.tag)) &&
+  if (S.folder === TRASH) return S.ideas.filter(i => i.trashedAt).sort((a, b) => b.trashedAt - a.trashedAt);
+  return live().filter(i => (S.folder === "all" || inFolder(i, S.folder)) && (!S.tag || i.tags.includes(S.tag)) &&
     (!q || [i.title, i.memo, i.folder, i.dt.replace(/-/g, "/"), ...i.tags].join(" ").toLowerCase().includes(q)))
     .sort(S.sort === "date" ? (a, b) => b.dt.localeCompare(a.dt) || b.updatedAt - a.updatedAt : (a, b) => b.updatedAt - a.updatedAt);
 }
 function render() {
   $("vCard").setAttribute("aria-pressed", S.view === "card"); $("vList").setAttribute("aria-pressed", S.view === "list");
-  const cnt = f => S.ideas.filter(i => f === "all" || inFolder(i, f)).length;
+  const cnt = f => live().filter(i => f === "all" || inFolder(i, f)).length;
   const fl = ["all", ...folderList()];
-  if (S.folder !== "all" && !fl.includes(S.folder)) S.folder = "all";
-  $("folders").innerHTML = fl.map(f => `<button type="button" class="${f !== "all" && parentOf(f) ? "sub" : ""}" style="--d:${f === "all" ? 0 : depthOf(f)}" data-folder="${esc(f)}" aria-current="${S.folder === f}"><span>${f === "all" ? "すべて" : esc(leafOf(f))}</span><span class="n">${cnt(f)}</span></button>`).join("");
-  const top = S.folder === "all" ? null : topOf(S.folder);
+  if (S.folder !== "all" && S.folder !== TRASH && !fl.includes(S.folder)) S.folder = "all";
+  const nTrash = S.ideas.filter(i => i.trashedAt).length;
+  $("folders").innerHTML = fl.map(f => `<button type="button" class="${f !== "all" && parentOf(f) ? "sub" : ""}" style="--d:${f === "all" ? 0 : depthOf(f)}" data-folder="${esc(f)}" aria-current="${S.folder === f}"><span>${f === "all" ? "すべて" : esc(leafOf(f))}</span><span class="n">${cnt(f)}</span></button>`).join("")
+    + `<button type="button" class="trashnav" data-folder="${TRASH}" aria-current="${S.folder === TRASH}"><span>🗑 ゴミ箱</span><span class="n">${nTrash}</span></button>`;
+  const top = S.folder === "all" || S.folder === TRASH ? null : topOf(S.folder);
   // スマホ:選んだフォルダの中(なければ同じ階層)を2行目に出す
   const kids = par => fl.filter(f => f !== "all" && parentOf(f) === par);
-  let base = S.folder === "all" ? null : S.folder;
+  let base = S.folder === "all" || S.folder === TRASH ? null : S.folder;
   if (base && !kids(base).length) base = parentOf(base);
   const subs = base ? kids(base) : [];
   $("mSub").hidden = !subs.length;
@@ -160,6 +171,7 @@ function render() {
       + subs.map(f => `<button type="button" class="chip" data-folder="${esc(f)}" aria-pressed="${S.folder === f || S.folder.startsWith(f + SEP)}">└ ${esc(leafOf(f))} ${cnt(f)}</button>`).join("")
     : "";
   $("mFolders").innerHTML = fl.filter(f => f === "all" || !parentOf(f)).map(f => `<button type="button" class="chip" data-folder="${esc(f)}" aria-pressed="${S.folder === f || (f !== "all" && f === top)}">${f === "all" ? "すべて" : esc(f)} ${cnt(f)}</button>`).join("")
+    + `<button type="button" class="chip" data-folder="${TRASH}" aria-pressed="${S.folder === TRASH}">🗑 ゴミ箱 ${nTrash}</button>`
     + `<button type="button" class="chip" data-manage-folders>✎ フォルダ編集</button>`;
   const tags = allTags();
   if (S.tag && !tags.some(([t]) => t === S.tag)) S.tag = null;
@@ -167,7 +179,8 @@ function render() {
   $("tags").innerHTML = tagBtns || `<span class="hint">タグはまだありません</span>`;
   $("mTags").innerHTML = tagBtns;
   $("tagList").innerHTML = tags.map(([t]) => `<option value="${esc(t)}">`).join("");
-  $("heading").textContent = S.folder === "all" ? "すべてのアイデア" : pretty(S.folder);
+  $("heading").textContent = S.folder === "all" ? "すべてのアイデア" : S.folder === TRASH ? "ゴミ箱" : pretty(S.folder);
+  drawDraftBar();
   const list = filtered();
   $("count").textContent = list.length + "件";
   const af = [];
@@ -175,8 +188,10 @@ function render() {
   if (S.q) af.push(`<button type="button" class="chip" data-clear="q">「${esc(S.q)}」 ✕</button>`);
   $("activeFilters").innerHTML = af.join("");
 
+  $("sortSel").hidden = document.querySelector(".sortlab").hidden = S.folder === TRASH;
+  if (S.folder === TRASH) { drawTrash(list); return; }
   if (!list.length) {
-    $("items").innerHTML = `<div class="empty">${S.ideas.length
+    $("items").innerHTML = `<div class="empty">${live().length
       ? "条件に合うアイデアがありません。検索語やタグを変えてみてください。"
       : "まだアイデアがありません。<br>右下の「新規」から、写真またはメモで登録してください。"}</div>`;
     return;
@@ -185,17 +200,19 @@ function render() {
   const stamp = i => S.sort === "date" ? fmtDtShort(i.dt) : "更新 " + fmt(i.updatedAt);
   // 日付順のときは月ごとに見出しを入れる
   const groups = [];
-  for (const i of list) {
+  const pins = list.filter(i => i.pinned);
+  if (pins.length) groups.push({ key: "📌 ピン留め", pin: true, items: pins });
+  for (const i of list.filter(i => !i.pinned)) {
     const key = S.sort === "date" ? (() => { const d = dtDate(i.dt); return `${d.getFullYear()}年 ${d.getMonth() + 1}月`; })() : "";
     if (!groups.length || groups[groups.length - 1].key !== key) groups.push({ key, items: [] });
     groups[groups.length - 1].items.push(i);
   }
-  const head = g => g.key ? `<h2 class="month">${g.key}</h2>` : "";
+  const head = g => g.key ? `<h2 class="month${g.pin ? " pinhead" : ""}">${g.key}</h2>` : (groups[0] && groups[0].pin ? `<h2 class="month">その他のアイデア</h2>` : "");
   if (S.view === "card") {
     $("items").innerHTML = groups.map(g => head(g) + `<div class="grid">` + g.items.map(i => `
       <button type="button" class="card" data-open="${i.id}">
         <div class="cardbody">
-          <div class="cardtop">${i.images.length ? `<span class="flag">画像${i.images.length}枚</span>` : ""}</div>
+          <div class="cardtop">${i.pinned ? `<span class="flag pin">📌</span>` : ""}${i.images.length ? `<span class="flag">画像${i.images.length}枚</span>` : ""}</div>
           <h3>${esc(i.title)}</h3>
           ${i.memo ? `<p class="excerpt">${esc(i.memo)}</p>` : ""}
           <div class="meta">${i.tags.slice(0, 4).map(t => `<span class="chip tag">${esc(t)}</span>`).join("")}</div>
@@ -204,10 +221,61 @@ function render() {
   } else {
     $("items").innerHTML = groups.map(g => head(g) + `<div class="list">` + g.items.map(i => `
       <button type="button" class="row" data-open="${i.id}">
-        <div class="info"><h3>${esc(i.title)}</h3><p>${esc(i.memo.replace(/\n/g, " "))}</p></div>
+        <div class="info"><h3>${i.pinned ? "📌 " : ""}${esc(i.title)}</h3><p>${esc(i.memo.replace(/\n/g, " "))}</p></div>
         <div class="rowmeta"><span class="folderpill">${esc(pretty(i.folder))}</span><span><span class="date">${stamp(i)}</span>${i.images.length ? ` ・画像${i.images.length}` : ""}</span></div>
       </button>`).join("") + `</div>`).join("");
   }
+}
+
+function drawTrash(list) {
+  const left = i => Math.max(0, Math.ceil((i.trashedAt + TRASH_DAYS * 864e5 - Date.now()) / 864e5));
+  $("items").innerHTML = `<p class="hint trashnote">削除したアイデアは${TRASH_DAYS}日間ここに残り、その後自動で完全に削除されます。</p>`
+    + (list.length ? `<div class="list">` + list.map(i => `
+      <div class="row trashrow">
+        <div class="info"><h3>${esc(i.title)}</h3><p>${esc(pretty(i.folder))} ・ あと${left(i)}日で完全削除</p></div>
+        <div class="trashbtns"><button type="button" class="btn" data-restore="${i.id}">元に戻す</button><button type="button" class="btn danger" data-purge="${i.id}">完全に削除</button></div>
+      </div>`).join("") + `</div><div class="trashall"><button type="button" class="btn danger" id="emptyTrash">ゴミ箱を空にする</button></div>`
+      : `<div class="empty">ゴミ箱は空です。</div>`);
+  $("items").querySelectorAll("[data-restore]").forEach(b => b.onclick = () => restoreIdea(b.dataset.restore));
+  $("items").querySelectorAll("[data-purge]").forEach(b => b.onclick = () => askConfirm("完全に削除しますか?", "このアイデアと画像を完全に削除します。元に戻せません。", "完全に削除", () => purgeIdeas([b.dataset.purge])));
+  const ea = $("emptyTrash"); if (ea) ea.onclick = () => askConfirm("ゴミ箱を空にしますか?", `ゴミ箱の${list.length}件を完全に削除します。元に戻せません。`, "空にする", () => purgeIdeas(list.map(i => i.id)));
+}
+async function restoreIdea(id) {
+  const i = byId(id); if (!i) return;
+  i.trashedAt = null; i.syncAt = Date.now(); await store.putIdea(i);
+  render(); toast(`「${i.title}」を元に戻しました`); scheduleSync();
+}
+async function trashIdea(id) {
+  const i = byId(id); if (!i) return;
+  i.trashedAt = Date.now(); i.pinned = false; i.syncAt = i.trashedAt; await store.putIdea(i);
+  render(); scheduleSync();
+}
+async function purgeIdeas(ids) {
+  const now = Date.now();
+  for (const id of ids) {
+    const idea = byId(id); if (!idea) continue;
+    for (const m of idea.images) await dropImage(m);
+    S.ideas = S.ideas.filter(i => i.id !== id);
+    for (const i of S.ideas) if (i.related.includes(id)) { i.related = i.related.filter(x => x !== id); i.syncAt = now; await store.putIdea(i); }
+    S.deleted[id] = now; await store.delIdea(id);
+  }
+  await saveMeta(); render(); toast("完全に削除しました"); scheduleSync();
+}
+async function purgeOld() {
+  const limit = Date.now() - TRASH_DAYS * 864e5;
+  const old = S.ideas.filter(i => i.trashedAt && i.trashedAt < limit).map(i => i.id);
+  if (!old.length) return false;
+  const now = Date.now();
+  for (const id of old) {
+    const idea = byId(id); for (const m of idea.images) await dropImage(m);
+    S.ideas = S.ideas.filter(i => i.id !== id); S.deleted[id] = now; await store.delIdea(id);
+  }
+  await saveMeta(); return true;
+}
+let confirmAction = null;
+function askConfirm(title, text, okLabel, fn) {
+  $("cfTitle").textContent = title; $("cfText").textContent = text; $("cfOk").textContent = okLabel;
+  confirmAction = fn; $("ovConfirm").hidden = false;
 }
 
 /* ---------- 一覧の操作 ---------- */
@@ -219,12 +287,17 @@ document.addEventListener("click", e => {
   const o = e.target.closest("[data-open]"); if (o) { openDetail(o.dataset.open); return; }
   const x = e.target.closest("[data-close]"); if (x) { closeOverlay(x.closest(".overlay")); }
 });
-function closeOverlay(ov) { if (!ov) return; ov.hidden = true; if (ov.id === "ovEdit") stopMic(); }
+function closeOverlay(ov) {
+  if (!ov) return; ov.hidden = true;
+  if (ov.id === "ovEdit") stopMic();
+  if (ov.id === "ovEdit" || ov.id === "ovQuick") clearDraft(); // 自分で閉じたときは書きかけを残さない
+}
 $("q").addEventListener("input", e => { S.q = e.target.value; render(); });
 $("vCard").onclick = () => { S.view = "card"; store.set("view", "card"); render(); };
 $("sortSel").onchange = e => { S.sort = e.target.value; store.set("sort", S.sort); render(); };
 $("vList").onclick = () => { S.view = "list"; store.set("view", "list"); render(); };
-document.querySelectorAll(".overlay").forEach(ov => ov.addEventListener("mousedown", e => { if (e.target === ov) closeOverlay(ov); }));
+// 記入画面は外側を触っても閉じない(うっかり閉じて書いた内容を失わないように)
+document.querySelectorAll(".overlay").forEach(ov => ov.addEventListener("mousedown", e => { if (e.target === ov && ov.id !== "ovEdit" && ov.id !== "ovQuick") closeOverlay(ov); }));
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (!$("sk").hidden) { $("skCancel").click(); return; }
@@ -238,18 +311,19 @@ const MEMO_FOLDER = "メモ";
 function ensureFolder(name) {
   if (!S.folders.includes(name) && !folderList().includes(name)) { S.folders.push(name); S.folderLog[name] = { del: false, ts: Date.now() }; S.folderOrderAt = Date.now(); }
 }
-$("chQuick").onclick = () => {
-  $("ovChoice").hidden = true;
+$("chQuick").onclick = () => openQuick();
+function openQuick() {
+  $("ovChoice").hidden = true; $("draftBar").hidden = true;
   $("qTitle").value = ""; $("qBody").value = ""; $("qDt").textContent = fmtDt(nowDt());
   $("ovQuick").hidden = false; setTimeout(() => $("qBody").focus(), 60);
-};
+}
 async function saveQuick() {
   const title = $("qTitle").value.trim(), memo = $("qBody").value;
   if (!title && !memo.trim()) { toast("表題か本文を入力してください"); return null; }
   ensureFolder(MEMO_FOLDER);
   const now = Date.now();
   const idea = { id: uid(), title: title || memo.trim().split("\n")[0].slice(0, 30), memo, folder: MEMO_FOLDER, tags: [], images: [], related: [], createdAt: now, updatedAt: now, syncAt: now, dt: nowDt() };
-  S.ideas.push(idea); await store.putIdea(idea); await saveMeta();
+  S.ideas.push(idea); await store.putIdea(idea); await saveMeta(); await clearDraft();
   render(); scheduleSync(); return idea;
 }
 $("qForm").addEventListener("submit", async e => {
@@ -306,7 +380,7 @@ async function dataURLToBlob(u) { return (await fetch(u)).blob(); }
 
 /* ---------- 編集 ---------- */
 let E = null;
-async function openEditor(id, newImages) {
+async function openEditor(id, newImages, draft) {
   const src = id ? byId(id) : null;
   E = {
     id,
@@ -314,6 +388,7 @@ async function openEditor(id, newImages) {
     tags: src ? [...src.tags] : (S.tag ? [S.tag] : []),
     related: src ? [...src.related] : []
   };
+  if (draft) { E.images = draft.images.map(m => ({ ...m, data: m.data || imgCache.get(m.id) || null })); E.tags = [...draft.tags]; E.related = [...draft.related]; }
   $("edTitle").textContent = id ? "アイデアを編集" : "アイデアを登録";
   $("fDt").value = src ? src.dt : nowDt();
   $("fTitle").value = src ? src.title : ""; $("fMemo").value = src ? src.memo : ""; $("fTag").value = "";
@@ -322,11 +397,109 @@ async function openEditor(id, newImages) {
   $("newFolderWrap").hidden = true; $("fNewFolder").value = "";
   $("fNewParent").innerHTML = `<option value="">(いちばん上に作る)</option>` + folderList().filter(f => depthOf(f) < MAX_DEPTH - 1).map(f => `<option value="${esc(f)}">${esc(pretty(f))} の中に作る</option>`).join("");
   $("edDelete").hidden = !id;
+  E.snap = null;
+  if (draft) {
+    $("fTitle").value = draft.title; $("fMemo").value = draft.memo; if (okDt(draft.dt)) $("fDt").value = draft.dt;
+    if ([...$("fFolder").options].some(o => o.value === draft.folder)) $("fFolder").value = draft.folder;
+    else if (draft.folder) { $("fFolder").value = "__new"; $("newFolderWrap").hidden = false; $("fNewFolder").value = leafOf(draft.folder); }
+  }
   drawSlots(); drawTags(); drawRel();
+  E.snap = src ? editSnapshot(src) : editSnapshot({ title: "", memo: "", images: [], tags: E.tags.slice(0, draft ? 0 : 99), related: [] });
   $("ovDetail").hidden = true; $("ovEdit").hidden = false;
+  if (draft) saveDraftSoon();
   // 未取得の画像を読み込む
-  if (src) for (const m of E.images) if (!m.data) { m.data = await loadImage(m); drawSlots(); }
+  for (const m of E.images) if (!m.data && m.driveId) { m.data = await loadImage(m); if (E && !$("ovEdit").hidden) drawSlots(); }
 }
+
+/* ---------- ホーム画面アイコンの長押しメニュー・共有メニュー ---------- */
+async function handleLaunch() {
+  const p = new URLSearchParams(location.search);
+  const act = p.get("new"), shared = p.has("shared");
+  if (!act && !shared) return;
+  history.replaceState(null, "", location.pathname);
+  if (act === "quick") openQuick();
+  else if (act === "sketch") { openEditor(null, []); openSketch(null, null); }
+  else if (act === "photo") { $("ovChoice").hidden = false; toast("「写真から」を押して撮影・選択してください"); }
+  else if (act === "memo") { openEditor(null, []); setTimeout(() => $("fTitle").focus(), 60); }
+  if (shared) await openShared();
+}
+function shareDB() {
+  return new Promise(res => { try { const r = indexedDB.open("thinkbs-share", 1); r.onupgradeneeded = () => r.result.createObjectStore("s"); r.onsuccess = () => res(r.result); r.onerror = () => res(null); } catch (e) { res(null); } });
+}
+async function openShared() {
+  const db = await shareDB(); if (!db) return;
+  const item = await new Promise(res => { try { const t = db.transaction("s", "readwrite"); const st = t.objectStore("s"); const g = st.get("last"); g.onsuccess = () => { st.delete("last"); res(g.result); }; g.onerror = () => res(null); } catch (e) { res(null); } });
+  if (!item) return;
+  const imgs = (await compressAll((item.files || []).slice(0, 3))).map(data => ({ id: uid(), driveId: null, data }));
+  await openEditor(null, imgs);
+  const text = [item.text, item.url].filter(Boolean).join("\n");
+  $("fTitle").value = (item.title || "").slice(0, 80) || (text.split("\n")[0] || "").slice(0, 80);
+  $("fMemo").value = text;
+  saveDraftSoon();
+  toast("共有された内容を読み込みました。確認して保存してください");
+}
+
+/* ---------- 文字の大きさ ---------- */
+const FONT = { m: { z: 1, label: "標準" }, l: { z: 1.15, label: "大" }, xl: { z: 1.3, label: "特大" } };
+let fontKey = "m";
+function applyFont(k) {
+  fontKey = FONT[k] ? k : "m";
+  document.documentElement.style.setProperty("--zoom", FONT[fontKey].z);
+  $("fontBtn").textContent = "Aa " + FONT[fontKey].label;
+}
+$("fontBtn").onclick = () => {
+  const order = ["m", "l", "xl"]; const k = order[(order.indexOf(fontKey) + 1) % order.length];
+  applyFont(k); store.set("font", k); toast("文字の大きさ:" + FONT[k].label);
+};
+
+/* ---------- 書きかけの自動保存 ---------- */
+let draftTimer = null;
+function editSnapshot(x) { return JSON.stringify([x.title || "", x.memo || "", (x.images || []).map(m => m.id), x.tags || [], x.related || []]); }
+function collectEdit() {
+  const f = $("fFolder").value;
+  const folder = f === "__new" ? ($("fNewParent").value ? $("fNewParent").value + SEP : "") + cleanName($("fNewFolder").value) : f;
+  return { kind: "edit", id: E.id, title: $("fTitle").value, memo: $("fMemo").value, dt: $("fDt").value, folder,
+    tags: E.tags.slice(), related: E.related.slice(),
+    images: E.images.map(m => ({ id: m.id, driveId: m.driveId || null, data: m.driveId ? null : m.data })) };
+}
+function saveDraftSoon() {
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(async () => {
+    let d = null;
+    if (!$("ovEdit").hidden && E) {
+      const c = collectEdit();
+      if (editSnapshot(c) !== E.snap) d = c;
+    } else if (!$("ovQuick").hidden) {
+      if ($("qTitle").value.trim() || $("qBody").value.trim()) d = { kind: "quick", title: $("qTitle").value, memo: $("qBody").value };
+    } else return;
+    S.draft = d ? { ...d, at: Date.now() } : null;
+    await store.set("draft", S.draft);
+  }, 600);
+}
+async function clearDraft() { clearTimeout(draftTimer); S.draft = null; await store.set("draft", null); drawDraftBar(); }
+function drawDraftBar() {
+  const bar = $("draftBar"); const d = S.draft;
+  const editing = !$("ovEdit").hidden || !$("ovQuick").hidden;
+  if (!d || editing) { bar.hidden = true; return; }
+  const name = (d.title || "").trim() || (d.memo || "").trim().split("\n")[0].slice(0, 20) || "無題";
+  bar.hidden = false;
+  bar.innerHTML = `<span>✎ 書きかけ:「${esc(name)}」(${fmt(d.at)} ${hm(d.at)}・まだ保存していません)</span>
+    <span class="spacer"></span><button type="button" class="btn primary" id="draftGo">続きを書く</button><button type="button" class="btn" id="draftDrop">破棄</button>`;
+  $("draftGo").onclick = resumeDraft;
+  $("draftDrop").onclick = async () => { await clearDraft(); toast("書きかけを破棄しました"); };
+}
+function resumeDraft() {
+  const d = S.draft; if (!d) return;
+  if (d.kind === "quick") {
+    $("qTitle").value = d.title; $("qBody").value = d.memo; $("qDt").textContent = fmtDt(nowDt());
+    $("ovQuick").hidden = false; drawDraftBar(); setTimeout(() => $("qBody").focus(), 60); return;
+  }
+  const id = d.id && byId(d.id) && !byId(d.id).trashedAt ? d.id : null;
+  openEditor(id, [], d); drawDraftBar();
+}
+$("edForm").addEventListener("input", saveDraftSoon);
+$("edForm").addEventListener("change", saveDraftSoon);
+$("qForm").addEventListener("input", saveDraftSoon);
 $("fFolder").onchange = e => { $("newFolderWrap").hidden = e.target.value !== "__new"; if (e.target.value === "__new") $("fNewFolder").focus(); };
 function drawSlots() {
   let h = "";
@@ -341,6 +514,7 @@ function drawSlots() {
   const sk = $("addSketch"); if (sk) sk.onclick = () => openSketch(null, null);
   $("slots").querySelectorAll("[data-annot]").forEach(b => b.onclick = () => { const k = +b.dataset.annot; openSketch(k, E.images[k].data); });
   $("slots").querySelectorAll("[data-rm]").forEach(b => b.onclick = () => { E.images.splice(+b.dataset.rm, 1); drawSlots(); });
+  if (E.snap) saveDraftSoon();
 }
 $("fileAdd").addEventListener("change", async e => {
   const room = 3 - E.images.length; const files = [...e.target.files].slice(0, room);
@@ -356,6 +530,7 @@ function drawTags() {
     s.querySelector("button").onclick = () => { E.tags.splice(k, 1); drawTags(); };
     $("tagEdit").insertBefore(s, inp);
   });
+  if (E.snap) saveDraftSoon();
 }
 function addTag() {
   const v = $("fTag").value.replace(/^[#＃]/, "").replace(/[,、]/g, "").trim();
@@ -371,8 +546,9 @@ $("fTag").addEventListener("change", addTag);
 function drawRel() {
   $("relEdit").innerHTML = E.related.map(byId).filter(Boolean).map(i => `<span class="chip">${esc(i.title)}<button type="button" class="x" data-unrel="${i.id}" aria-label="関連を外す">✕</button></span>`).join("");
   $("relEdit").querySelectorAll("[data-unrel]").forEach(b => b.onclick = () => { E.related = E.related.filter(x => x !== b.dataset.unrel); drawRel(); });
-  const opts = S.ideas.filter(i => i.id !== E.id && !E.related.includes(i.id)).sort((a, b) => b.updatedAt - a.updatedAt);
+  const opts = live().filter(i => i.id !== E.id && !E.related.includes(i.id)).sort((a, b) => b.updatedAt - a.updatedAt);
   $("fRel").innerHTML = `<option value="">+ 関連するアイデアを選んで追加</option>` + opts.map(i => `<option value="${i.id}">${esc(i.title)}</option>`).join("");
+  if (E.snap) saveDraftSoon();
 }
 $("fRel").onchange = e => { if (e.target.value) { E.related.push(e.target.value); drawRel(); } };
 
@@ -401,8 +577,8 @@ $("edForm").addEventListener("submit", async e => {
     createdAt: old ? old.createdAt : now, updatedAt: now, syncAt: now,
     dt: okDt($("fDt").value) ? $("fDt").value : (old ? old.dt : nowDt())
   };
-  if (old) Object.assign(old, idea); else S.ideas.push(idea);
-  await store.putIdea(idea); await saveMeta();
+  if (old) Object.assign(old, { ...idea, pinned: old.pinned, trashedAt: old.trashedAt }); else S.ideas.push(idea);
+  await store.putIdea(old || idea); await saveMeta(); await clearDraft();
   $("ovEdit").hidden = true; render(); toast(old ? "保存しました" : "登録しました");
   openDetail(idea.id);
   scheduleSync();
@@ -411,18 +587,13 @@ async function dropImage(m) {
   await store.delImg(m.id); imgCache.delete(m.id);
   if (m.driveId) S.trash.push(m.driveId);
 }
-$("edDelete").onclick = () => { $("ovConfirm").hidden = false; };
-$("cfOk").onclick = async () => {
-  const id = E.id; const idea = byId(id);
-  if (idea) for (const m of idea.images) await dropImage(m);
-  S.ideas = S.ideas.filter(i => i.id !== id);
-  const now = Date.now();
-  for (const i of S.ideas) if (i.related.includes(id)) { i.related = i.related.filter(x => x !== id); i.syncAt = now; await store.putIdea(i); }
-  S.deleted[id] = now;
-  await store.delIdea(id); await saveMeta();
-  $("ovConfirm").hidden = true; $("ovEdit").hidden = true; render(); toast("削除しました");
-  scheduleSync();
+$("edDelete").onclick = async () => {
+  const id = E.id; const t = byId(id) ? byId(id).title : "";
+  clearDraft(); $("ovEdit").hidden = true; stopMic();
+  await trashIdea(id);
+  toast(`「${t}」をゴミ箱に移しました(${TRASH_DAYS}日間は元に戻せます)`);
 };
+$("cfOk").onclick = async () => { $("ovConfirm").hidden = true; const f = confirmAction; confirmAction = null; if (f) await f(); };
 
 /* ---------- フォルダの管理 ---------- */
 const FALLBACK = "その他";
@@ -430,7 +601,7 @@ function openFolderManager() { drawFolderManager(); $("ovFolders").hidden = fals
 function siblings(list, f) { const p = parentOf(f); return list.filter(x => parentOf(x) === p); }
 function drawFolderManager() {
   const list = folderList();
-  const cnt = f => S.ideas.filter(i => inFolder(i, f)).length;
+  const cnt = f => live().filter(i => inFolder(i, f)).length;
   $("fmList").innerHTML = list.map((f, k) => {
     const sib = siblings(list, f); const pos = sib.indexOf(f);
     return `
@@ -562,14 +733,15 @@ let D = null, Dsrcs = [];
 function openDetail(id) {
   const i = byId(id); if (!i) return; D = id;
   $("dtTitle").textContent = i.title;
-  const rel = i.related.map(byId).filter(Boolean);
-  const back = S.ideas.filter(x => x.related.includes(id) && !i.related.includes(x.id));
+  const rel = i.related.map(byId).filter(x => x && !x.trashedAt);
+  const back = live().filter(x => x.related.includes(id) && !i.related.includes(x.id));
   const relBtn = x => `<button type="button" data-open="${x.id}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg>${esc(x.title)}</button>`;
   $("dtBody").innerHTML = `
     <div class="meta"><span class="folderpill">${esc(pretty(i.folder))}</span>${i.tags.map(t => `<span class="chip tag">${esc(t)}</span>`).join("")}<span class="date">${fmtDt(i.dt)}</span></div>
     ${i.images.length ? `<div class="dimgs" id="dtImgs">${i.images.map((m, k) => `<button type="button" data-lb="${k}" aria-label="画像${k + 1}を拡大">読み込み中…</button>`).join("")}</div>` : ""}
     ${i.memo ? `<p class="memo">${esc(i.memo)}</p>` : `<p class="hint">メモはありません</p>`}
     ${rel.length || back.length ? `<div><p class="section-label">Related</p><div class="rel">${[...rel, ...back].map(relBtn).join("")}</div></div>` : ""}`;
+  updDetailButtons(i);
   $("ovDetail").hidden = false; $("dtBody").parentElement.scrollTop = 0;
   Dsrcs = [];
   i.images.forEach(async (m, k) => {
@@ -579,7 +751,18 @@ function openDetail(id) {
     else b.textContent = "画像を取得できません(オフライン)";
   });
 }
-$("dtEdit").onclick = () => openEditor(D, []);
+$("dtEdit").onclick = () => { const i = byId(D); if (i && i.trashedAt) { restoreIdea(D); $("ovDetail").hidden = true; return; } openEditor(D, []); };
+$("dtPin").onclick = async () => {
+  const i = byId(D); if (!i) return;
+  i.pinned = !i.pinned; i.syncAt = Date.now(); await store.putIdea(i);
+  updDetailButtons(i); render(); toast(i.pinned ? "ピン留めしました(一覧の一番上に出ます)" : "ピン留めを外しました"); scheduleSync();
+};
+function updDetailButtons(i) {
+  $("dtPin").hidden = !!i.trashedAt;
+  $("dtPin").textContent = i.pinned ? "📌 ピン留めを外す" : "📌 ピン留め";
+  $("dtPin").setAttribute("aria-pressed", i.pinned);
+  $("dtEdit").textContent = i.trashedAt ? "元に戻す" : "編集";
+}
 $("dtPrint").onclick = async () => {
   const i = byId(D); if (!i) return;
   const srcs = []; for (const m of i.images) { const s = await loadImage(m); if (s) srcs.push(s); }
@@ -733,8 +916,18 @@ function setupAuth() {
     return true;
   };
   if (!ready()) { let n = 0; const iv = setInterval(() => { if (ready() || ++n > 40) clearInterval(iv); }, 250); }
-  if (tokenValid()) sync(); else setStatus("auth");
+  store.get("connected").then(c => { S.wasConnected = !!c; });
+  if (tokenValid()) { armExpiry(); sync(); } else setStatus("auth");
 }
+// 接続が切れたあと、画面を最初に触ったときに自動でつなぎ直す(Googleの画面が一瞬出てすぐ戻る)
+let autoTried = false;
+document.addEventListener("click", e => {
+  if (!CFG.clientId || !tokenClient || tokenValid() || autoTried || !navigator.onLine) return;
+  if (e.target.closest("#syncBtn") || e.target.closest("#sk")) return;
+  if (!S.wasConnected) return;
+  autoTried = true;
+  tokenClient.requestAccessToken({ prompt: "" });
+}, true);
 function connect() {
   if (!tokenClient) { toast(navigator.onLine ? "Googleの読み込み中です。少し待ってからもう一度押してください" : "オフラインのため接続できません"); return; }
   tokenClient.requestAccessToken({ prompt: "" });
@@ -744,9 +937,18 @@ async function onToken(r) {
   if (!google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE)) { setStatus("auth"); toast("Googleドライブへのアクセスを許可してください"); return; }
   token = { v: r.access_token, exp: Date.now() + (Number(r.expires_in || 3600) - 120) * 1000 };
   await store.set("token", token); await store.set("connected", true);
+  S.wasConnected = true; autoTried = false; armExpiry();
   sync();
 }
+let expiryTimer = null;
+function armExpiry() {
+  clearTimeout(expiryTimer);
+  if (!token) return;
+  // 切れた時点で表示を「Googleに接続」にし、次のタップで自動再接続できるようにする
+  expiryTimer = setTimeout(() => { autoTried = false; setStatus("auth"); }, Math.max(0, token.exp - Date.now()) + 500);
+}
 async function disconnect() {
+  S.wasConnected = false;
   try { if (token && gis()) google.accounts.oauth2.revoke(token.v, () => {}); } catch (e) {}
   token = null; await store.set("token", null); await store.set("connected", false);
   await store.set("folderId", null); await store.set("dataId", null);
@@ -856,6 +1058,7 @@ async function syncOnce() {
   const before = JSON.stringify([S.ideas.map(i => [i.id, i.syncAt]).sort(), S.folders]);
   S.ideas = merged.ideas; S.deleted = merged.deleted; S.folders = merged.folders; S.folderLog = merged.folderLog; S.folderOrderAt = merged.folderOrderAt;
   await store.replaceIdeas(S.ideas); await saveMeta();
+  await purgeOld();
   if (JSON.stringify([S.ideas.map(i => [i.id, i.syncAt]).sort(), S.folders]) !== before) { render(); refreshOpenDetail(); }
 
   // まだドライブにない画像を送る
@@ -874,7 +1077,7 @@ async function syncOnce() {
   const payload = {
     app: "Think BS", version: 1, savedAt: Date.now(),
     folders: S.folders, folderOrderAt: S.folderOrderAt, folderLog: S.folderLog, deleted: S.deleted,
-    ideas: S.ideas.map(i => ({ id: i.id, title: i.title, memo: i.memo, folder: i.folder, tags: i.tags, images: i.images, related: i.related, createdAt: i.createdAt, updatedAt: i.updatedAt, syncAt: i.syncAt, dt: i.dt }))
+    ideas: S.ideas.map(i => ({ id: i.id, title: i.title, memo: i.memo, folder: i.folder, tags: i.tags, images: i.images, related: i.related, createdAt: i.createdAt, updatedAt: i.updatedAt, syncAt: i.syncAt, dt: i.dt, pinned: i.pinned || undefined, trashedAt: i.trashedAt || undefined }))
   };
   const blob = new Blob([JSON.stringify(payload, null, 1)], { type: "application/json" });
   if (dataId) await uploadReplace(dataId, blob);
@@ -905,7 +1108,7 @@ async function prefetchImages() {
 }
 function refreshOpenDetail() {
   if ($("ovDetail").hidden || !D) return;
-  if (byId(D)) openDetail(D); else { $("ovDetail").hidden = true; toast("このアイデアはほかの端末で削除されました"); }
+  if (byId(D) && !(byId(D).trashedAt && S.folder !== TRASH)) openDetail(D); else { $("ovDetail").hidden = true; toast("このアイデアはほかの端末で削除されました"); }
 }
 
 /* ---------- BSメモからの引き越し ----------

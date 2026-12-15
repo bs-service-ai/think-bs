@@ -31,6 +31,7 @@
     <button id="vList" type="button" aria-pressed="false" title="リスト表示">
       <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></svg><span>リスト</span></button>
   </div>
+  <button class="fontbtn" id="fontBtn" type="button" title="文字の大きさを切り替え">Aa 標準</button>
   <button class="sync" id="syncBtn" type="button" data-state="local">
     <span class="dot"></span><span id="syncText">端末内に保存</span>
   </button>
@@ -48,6 +49,7 @@
     <div><h2>Tags</h2><div class="tagcloud" id="tags"></div></div>
   </aside>
   <main class="content">
+    <div class="draftbar" id="draftBar" hidden></div>
     <div class="listhead">
       <div><h1 id="heading">すべてのアイデア</h1><div class="count" id="count"></div></div>
       <div class="filters"><span id="activeFilters" class="filters"></span>
@@ -129,7 +131,7 @@
       </div>
     </div>
     <div class="dfoot">
-      <button class="btn danger" type="button" id="edDelete" hidden>削除</button>
+      <button class="btn danger" type="button" id="edDelete" hidden>ゴミ箱へ</button>
       <span class="spacer"></span>
       <button class="btn" type="button" data-close>キャンセル</button>
       <button class="btn primary" type="submit">保存</button>
@@ -144,6 +146,7 @@
     <div class="dbody" id="dtBody"></div>
     <div class="dfoot">
       <button class="btn" type="button" id="dtPrint">PDF・印刷</button>
+      <button class="btn" type="button" id="dtPin" aria-pressed="false">📌 ピン留め</button>
       <span class="spacer"></span>
       <button class="btn primary" type="button" id="dtEdit">編集</button>
     </div>
@@ -173,7 +176,7 @@
 <div class="overlay" id="ovConfirm" hidden>
   <div class="dialog small" role="alertdialog" aria-modal="true" aria-labelledby="cfTitle">
     <div class="dhead"><h2 id="cfTitle">このアイデアを削除しますか?</h2></div>
-    <div class="dbody"><p class="plain">削除すると元に戻せません。Googleドライブに保存した画像も削除されます。</p></div>
+    <div class="dbody"><p class="plain" id="cfText">削除すると元に戻せません。</p></div>
     <div class="dfoot"><button class="btn" data-close type="button">キャンセル</button><button class="btn primary del" id="cfOk" type="button">削除する</button></div>
   </div>
 </div>

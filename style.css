@@ -38,6 +38,19 @@ header.top{position:sticky;top:0;z-index:20;background:rgba(28,31,35,.97);border
 .toggle button{background:var(--plate);border:0;padding:8px 12px;display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted)}
 .toggle button[aria-pressed="true"]{background:var(--accent);color:var(--accent-ink);font-weight:700}
 
+.fontbtn{background:var(--plate);border:1px solid var(--line);border-radius:6px;padding:7px 10px;font-size:12.5px;color:var(--ink);white-space:nowrap;font-family:var(--font-display);letter-spacing:.02em}
+.fontbtn:hover{border-color:var(--muted)}
+.app,.dialog{zoom:var(--zoom,1)}
+.draftbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;background:rgba(255,122,26,.08);border:1px solid #6b4318;border-left:4px solid var(--accent);border-radius:8px;padding:10px 12px;margin-bottom:14px;font-size:13.5px}
+.draftbar .btn{padding:6px 12px}
+.trashnav{margin-top:8px;border-top:1px solid var(--line)!important;padding-top:10px!important;color:var(--muted)!important}
+.trashnote{margin:0 0 12px}
+.trashrow{grid-template-columns:1fr auto}
+.trashbtns{display:flex;gap:6px;flex-wrap:wrap}
+.trashall{display:flex;justify-content:flex-end;margin-top:12px}
+.flag.pin{border-color:#6b4318;color:#ffc796}
+.month.pinhead{color:#ffc796;border-bottom-color:#6b4318}
+#dtPin[aria-pressed="true"]{border-color:var(--accent);color:#ffc796}
 .sync{display:flex;align-items:center;gap:7px;background:var(--plate);border:1px solid var(--line);border-radius:6px;padding:7px 11px;font-size:12.5px;color:var(--muted);white-space:nowrap}
 .sync:hover{border-color:var(--muted);color:var(--ink)}
 .sync .dot{width:8px;height:8px;border-radius:50%;background:var(--muted);flex:none}
@@ -242,6 +255,8 @@ button.slot:hover{border-color:var(--accent);color:var(--ink)}
   .grid{grid-template-columns:1fr;gap:10px}
   .row{grid-template-columns:1fr}
   .row .rowmeta{flex-direction:row;align-items:center;gap:8px}
+  .trashrow{grid-template-columns:1fr}
+  .fontbtn{padding:7px 8px}
   .fmrow{grid-template-columns:1fr auto auto auto;}
   .fmrow .inp{grid-column:1/-1}
   .fmrow.add{grid-template-columns:1fr}
