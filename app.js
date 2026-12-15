@@ -56,11 +56,19 @@ const store = {
 
 /* ---------- 状態 ---------- */
 const DEFAULT_FOLDERS = ["新製品開発", "修理・現場記録", "楽天企画", "その他"];
-const S = { ideas: [], folders: [], folderOrderAt: 0, folderLog: {}, deleted: {}, trash: [], view: "card", folder: "all", tag: null, q: "" };
+const S = { sort: "date", ideas: [], folders: [], folderOrderAt: 0, folderLog: {}, deleted: {}, trash: [], view: "card", folder: "all", tag: null, q: "" };
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
 const fmt = t => { const d = new Date(t); return d.getFullYear() + "/" + String(d.getMonth() + 1).padStart(2, "0") + "/" + String(d.getDate()).padStart(2, "0"); };
+const two = n => String(n).padStart(2, "0");
+const toDt = t => { const d = new Date(t); return d.getFullYear() + "-" + two(d.getMonth() + 1) + "-" + two(d.getDate()) + "T" + two(d.getHours()) + ":" + two(d.getMinutes()); };
+const nowDt = () => toDt(Date.now());
+const okDt = v => typeof v === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(v);
+const WD = "日月火水木金土";
+const dtDate = v => { const [d, t] = v.split("T"); const [y, m, dd] = d.split("-").map(Number); const [h, mi] = t.split(":").map(Number); return new Date(y, m - 1, dd, h, mi); };
+const fmtDt = v => { const d = dtDate(v); return `${d.getFullYear()}/${two(d.getMonth() + 1)}/${two(d.getDate())}(${WD[d.getDay()]}) ${two(d.getHours())}:${two(d.getMinutes())}`; };
+const fmtDtShort = v => { const d = dtDate(v); return `${d.getFullYear()}/${two(d.getMonth() + 1)}/${two(d.getDate())} ${two(d.getHours())}:${two(d.getMinutes())}`; };
 const hm = t => { const d = new Date(t); return String(d.getHours()).padStart(2, "0") + ":" + String(d.getMinutes()).padStart(2, "0"); };
 const byId = id => S.ideas.find(i => i.id === id);
 const imgCache = new Map(); // 画像id → dataURL(表示用)
@@ -83,6 +91,7 @@ async function init() {
   S.deleted = (await store.get("deleted")) || {};
   S.trash = (await store.get("trash")) || [];
   S.view = (await store.get("view")) || "card";
+  S.sort = (await store.get("sort")) || "date";
   token = (await store.get("token")) || null;
   render();
   setupAuth();
@@ -97,7 +106,8 @@ function normalize(i) {
     images: (i.images || []).map(m => typeof m === "string" ? { id: m, driveId: null } : { id: m.id, driveId: m.driveId || null }),
     related: Array.isArray(i.related) ? i.related : [],
     createdAt: i.createdAt || Date.now(), updatedAt: i.updatedAt || Date.now(),
-    syncAt: i.syncAt || i.updatedAt || Date.now()
+    syncAt: i.syncAt || i.updatedAt || Date.now(),
+    dt: okDt(i.dt) ? i.dt : toDt(i.createdAt || Date.now())
   };
 }
 
@@ -128,8 +138,8 @@ function folderList() {
 function filtered() {
   const q = S.q.trim().toLowerCase();
   return S.ideas.filter(i => (S.folder === "all" || inFolder(i, S.folder)) && (!S.tag || i.tags.includes(S.tag)) &&
-    (!q || [i.title, i.memo, i.folder, ...i.tags].join(" ").toLowerCase().includes(q)))
-    .sort((a, b) => b.updatedAt - a.updatedAt);
+    (!q || [i.title, i.memo, i.folder, i.dt.replace(/-/g, "/"), ...i.tags].join(" ").toLowerCase().includes(q)))
+    .sort(S.sort === "date" ? (a, b) => b.dt.localeCompare(a.dt) || b.updatedAt - a.updatedAt : (a, b) => b.updatedAt - a.updatedAt);
 }
 function render() {
   $("vCard").setAttribute("aria-pressed", S.view === "card"); $("vList").setAttribute("aria-pressed", S.view === "list");
@@ -171,22 +181,32 @@ function render() {
       : "まだアイデアがありません。<br>右下の「新規」から、写真またはメモで登録してください。"}</div>`;
     return;
   }
+  $("sortSel").value = S.sort;
+  const stamp = i => S.sort === "date" ? fmtDtShort(i.dt) : "更新 " + fmt(i.updatedAt);
+  // 日付順のときは月ごとに見出しを入れる
+  const groups = [];
+  for (const i of list) {
+    const key = S.sort === "date" ? (() => { const d = dtDate(i.dt); return `${d.getFullYear()}年 ${d.getMonth() + 1}月`; })() : "";
+    if (!groups.length || groups[groups.length - 1].key !== key) groups.push({ key, items: [] });
+    groups[groups.length - 1].items.push(i);
+  }
+  const head = g => g.key ? `<h2 class="month">${g.key}</h2>` : "";
   if (S.view === "card") {
-    $("items").innerHTML = `<div class="grid">` + list.map(i => `
+    $("items").innerHTML = groups.map(g => head(g) + `<div class="grid">` + g.items.map(i => `
       <button type="button" class="card" data-open="${i.id}">
         <div class="cardbody">
           <div class="cardtop">${i.images.length ? `<span class="flag">画像${i.images.length}枚</span>` : ""}</div>
           <h3>${esc(i.title)}</h3>
           ${i.memo ? `<p class="excerpt">${esc(i.memo)}</p>` : ""}
           <div class="meta">${i.tags.slice(0, 4).map(t => `<span class="chip tag">${esc(t)}</span>`).join("")}</div>
-          <div class="meta"><span class="folderpill">${esc(pretty(i.folder))}</span><span class="date">${fmt(i.updatedAt)}</span></div>
-        </div></button>`).join("") + `</div>`;
+          <div class="meta"><span class="folderpill">${esc(pretty(i.folder))}</span><span class="date">${stamp(i)}</span></div>
+        </div></button>`).join("") + `</div>`).join("");
   } else {
-    $("items").innerHTML = `<div class="list">` + list.map(i => `
+    $("items").innerHTML = groups.map(g => head(g) + `<div class="list">` + g.items.map(i => `
       <button type="button" class="row" data-open="${i.id}">
         <div class="info"><h3>${esc(i.title)}</h3><p>${esc(i.memo.replace(/\n/g, " "))}</p></div>
-        <div class="rowmeta"><span class="folderpill">${esc(pretty(i.folder))}</span><span><span class="date">${fmt(i.updatedAt)}</span>${i.images.length ? ` ・画像${i.images.length}` : ""}</span></div>
-      </button>`).join("") + `</div>`;
+        <div class="rowmeta"><span class="folderpill">${esc(pretty(i.folder))}</span><span><span class="date">${stamp(i)}</span>${i.images.length ? ` ・画像${i.images.length}` : ""}</span></div>
+      </button>`).join("") + `</div>`).join("");
   }
 }
 
@@ -202,6 +222,7 @@ document.addEventListener("click", e => {
 function closeOverlay(ov) { if (!ov) return; ov.hidden = true; if (ov.id === "ovEdit") stopMic(); }
 $("q").addEventListener("input", e => { S.q = e.target.value; render(); });
 $("vCard").onclick = () => { S.view = "card"; store.set("view", "card"); render(); };
+$("sortSel").onchange = e => { S.sort = e.target.value; store.set("sort", S.sort); render(); };
 $("vList").onclick = () => { S.view = "list"; store.set("view", "list"); render(); };
 document.querySelectorAll(".overlay").forEach(ov => ov.addEventListener("mousedown", e => { if (e.target === ov) closeOverlay(ov); }));
 document.addEventListener("keydown", e => {
@@ -213,6 +234,32 @@ document.addEventListener("keydown", e => {
 
 /* ---------- 新規 ---------- */
 $("fab").onclick = () => { $("ovChoice").hidden = false; };
+const MEMO_FOLDER = "メモ";
+function ensureFolder(name) {
+  if (!S.folders.includes(name) && !folderList().includes(name)) { S.folders.push(name); S.folderLog[name] = { del: false, ts: Date.now() }; S.folderOrderAt = Date.now(); }
+}
+$("chQuick").onclick = () => {
+  $("ovChoice").hidden = true;
+  $("qTitle").value = ""; $("qBody").value = ""; $("qDt").textContent = fmtDt(nowDt());
+  $("ovQuick").hidden = false; setTimeout(() => $("qBody").focus(), 60);
+};
+async function saveQuick() {
+  const title = $("qTitle").value.trim(), memo = $("qBody").value;
+  if (!title && !memo.trim()) { toast("表題か本文を入力してください"); return null; }
+  ensureFolder(MEMO_FOLDER);
+  const now = Date.now();
+  const idea = { id: uid(), title: title || memo.trim().split("\n")[0].slice(0, 30), memo, folder: MEMO_FOLDER, tags: [], images: [], related: [], createdAt: now, updatedAt: now, syncAt: now, dt: nowDt() };
+  S.ideas.push(idea); await store.putIdea(idea); await saveMeta();
+  render(); scheduleSync(); return idea;
+}
+$("qForm").addEventListener("submit", async e => {
+  e.preventDefault(); const i = await saveQuick(); if (!i) return;
+  $("ovQuick").hidden = true; toast("「メモ」に保存しました");
+});
+$("qMore").onclick = async () => {
+  const i = await saveQuick(); if (!i) return;
+  $("ovQuick").hidden = true; openEditor(i.id, []);
+};
 $("chSketch").onclick = () => { $("ovChoice").hidden = true; openEditor(null, []); openSketch(null, null); };
 $("chMemo").onclick = () => { $("ovChoice").hidden = true; openEditor(null, []); setTimeout(() => $("fTitle").focus(), 60); };
 $("chPhoto").onclick = () => { $("filePick").value = ""; $("filePick").click(); };
@@ -268,6 +315,7 @@ async function openEditor(id, newImages) {
     related: src ? [...src.related] : []
   };
   $("edTitle").textContent = id ? "アイデアを編集" : "アイデアを登録";
+  $("fDt").value = src ? src.dt : nowDt();
   $("fTitle").value = src ? src.title : ""; $("fMemo").value = src ? src.memo : ""; $("fTag").value = "";
   const cur = src ? src.folder : (S.folder !== "all" ? S.folder : folderList()[0]);
   $("fFolder").innerHTML = folderList().map(f => `<option value="${esc(f)}" ${f === cur ? "selected" : ""}>${esc(indentLabel(f))}</option>`).join("") + `<option value="__new">+ 新しいフォルダ</option>`;
@@ -350,7 +398,8 @@ $("edForm").addEventListener("submit", async e => {
   const idea = {
     id: E.id || uid(), title: $("fTitle").value.trim(), memo: $("fMemo").value, folder, tags: E.tags,
     images: E.images.map(m => ({ id: m.id, driveId: m.driveId || null })), related: E.related,
-    createdAt: old ? old.createdAt : now, updatedAt: now, syncAt: now
+    createdAt: old ? old.createdAt : now, updatedAt: now, syncAt: now,
+    dt: okDt($("fDt").value) ? $("fDt").value : (old ? old.dt : nowDt())
   };
   if (old) Object.assign(old, idea); else S.ideas.push(idea);
   await store.putIdea(idea); await saveMeta();
@@ -517,7 +566,7 @@ function openDetail(id) {
   const back = S.ideas.filter(x => x.related.includes(id) && !i.related.includes(x.id));
   const relBtn = x => `<button type="button" data-open="${x.id}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1"/><path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1"/></svg>${esc(x.title)}</button>`;
   $("dtBody").innerHTML = `
-    <div class="meta"><span class="folderpill">${esc(pretty(i.folder))}</span>${i.tags.map(t => `<span class="chip tag">${esc(t)}</span>`).join("")}<span class="date">更新 ${fmt(i.updatedAt)}</span></div>
+    <div class="meta"><span class="folderpill">${esc(pretty(i.folder))}</span>${i.tags.map(t => `<span class="chip tag">${esc(t)}</span>`).join("")}<span class="date">${fmtDt(i.dt)}</span></div>
     ${i.images.length ? `<div class="dimgs" id="dtImgs">${i.images.map((m, k) => `<button type="button" data-lb="${k}" aria-label="画像${k + 1}を拡大">読み込み中…</button>`).join("")}</div>` : ""}
     ${i.memo ? `<p class="memo">${esc(i.memo)}</p>` : `<p class="hint">メモはありません</p>`}
     ${rel.length || back.length ? `<div><p class="section-label">Related</p><div class="rel">${[...rel, ...back].map(relBtn).join("")}</div></div>` : ""}`;
@@ -538,7 +587,7 @@ $("dtPrint").onclick = async () => {
   $("printArea").innerHTML = `
     <div class="brand">Think BS ・ 株式会社BSサービス</div>
     <h1>${esc(i.title)}</h1>
-    <div class="pmeta">フォルダ:${esc(i.folder)}${i.tags.length ? " / タグ:" + i.tags.map(t => "#" + esc(t)).join(" ") : ""} / 作成 ${fmt(i.createdAt)} / 更新 ${fmt(i.updatedAt)}</div>
+    <div class="pmeta">フォルダ:${esc(i.folder)}${i.tags.length ? " / タグ:" + i.tags.map(t => "#" + esc(t)).join(" ") : ""} / 日時 ${fmtDt(i.dt)} / 更新 ${fmt(i.updatedAt)}</div>
     ${i.memo ? `<p class="pmemo">${esc(i.memo)}</p>` : ""}
     ${srcs.length ? `<div class="pimgs">${srcs.map(s => `<img src="${s}" alt="">`).join("")}</div>` : ""}
     ${rel.length ? `<div class="prel">関連:${rel.map(r => esc(r.title)).join("、")}</div>` : ""}`;
@@ -825,7 +874,7 @@ async function syncOnce() {
   const payload = {
     app: "Think BS", version: 1, savedAt: Date.now(),
     folders: S.folders, folderOrderAt: S.folderOrderAt, folderLog: S.folderLog, deleted: S.deleted,
-    ideas: S.ideas.map(i => ({ id: i.id, title: i.title, memo: i.memo, folder: i.folder, tags: i.tags, images: i.images, related: i.related, createdAt: i.createdAt, updatedAt: i.updatedAt, syncAt: i.syncAt }))
+    ideas: S.ideas.map(i => ({ id: i.id, title: i.title, memo: i.memo, folder: i.folder, tags: i.tags, images: i.images, related: i.related, createdAt: i.createdAt, updatedAt: i.updatedAt, syncAt: i.syncAt, dt: i.dt }))
   };
   const blob = new Blob([JSON.stringify(payload, null, 1)], { type: "application/json" });
   if (dataId) await uploadReplace(dataId, blob);
@@ -857,6 +906,80 @@ async function prefetchImages() {
 function refreshOpenDetail() {
   if ($("ovDetail").hidden || !D) return;
   if (byId(D)) openDetail(D); else { $("ovDetail").hidden = true; toast("このアイデアはほかの端末で削除されました"); }
+}
+
+/* ---------- BSメモからの引き越し ----------
+ * BSメモはGoogleドライブの「アプリ専用の見えない領域」に memo-<id>.json を1件1ファイルで保存している。
+ * 同じGoogleクライアントIDなので、その領域を読む許可を追加でもらえば読み込める。 */
+const SCOPE_APPDATA = "https://www.googleapis.com/auth/drive.appdata";
+let importClient = null, importMsg = "", importing = false;
+function setImportMsg(m) { importMsg = m; const el = $("impMsg"); if (el) el.textContent = m; }
+function startImport() {
+  if (importing) return;
+  if (!CFG.clientId || !gis()) { toast("Googleの読み込み中です。少し待ってからもう一度押してください"); return; }
+  if (!navigator.onLine) { toast("オフラインのため取り込めません"); return; }
+  if (!importClient) importClient = google.accounts.oauth2.initTokenClient({
+    client_id: CFG.clientId, scope: SCOPE + " " + SCOPE_APPDATA,
+    callback: async r => {
+      if (!r || r.error) { setImportMsg("Googleの許可が完了しませんでした。もう一度押してください。"); return; }
+      if (!google.accounts.oauth2.hasGrantedAllScopes(r, SCOPE, SCOPE_APPDATA)) {
+        setImportMsg("BSメモのデータを読む許可が足りません。もう一度押し、すべての項目にチェックを入れて許可してください。"); return;
+      }
+      token = { v: r.access_token, exp: Date.now() + (Number(r.expires_in || 3600) - 120) * 1000 };
+      await store.set("token", token); await store.set("connected", true);
+      runImport();
+    },
+    error_callback: () => setImportMsg("Googleの画面を開けませんでした。ポップアップが許可されているか確認してください。")
+  });
+  importClient.requestAccessToken({ prompt: "" });
+}
+async function runImport() {
+  importing = true; setImportMsg("BSメモを探しています…");
+  try {
+    const files = []; let pt = "";
+    do {
+      const r = await (await api(`files?spaces=appDataFolder&pageSize=1000&fields=nextPageToken,files(id,name)${pt ? "&pageToken=" + q(pt) : ""}`)).json();
+      for (const f of r.files || []) if (/^memo-[A-Za-z0-9_-]{1,40}\.json$/.test(f.name)) files.push(f);
+      pt = r.nextPageToken || "";
+    } while (pt);
+    if (!files.length) { setImportMsg("BSメモのデータが見つかりませんでした。BSメモで同期済みのGoogleアカウントで接続しているか確認してください。"); return; }
+    let added = 0, photos = 0, skipped = 0, failed = 0;
+    for (let k = 0; k < files.length; k++) {
+      setImportMsg(`取り込み中… ${k + 1} / ${files.length}`);
+      let m;
+      try { m = await (await api(`files/${files[k].id}?alt=media`)).json(); } catch (e) { if (e.status === 401) throw e; failed++; continue; }
+      if (!m || typeof m.id !== "string" || m.deleted) { skipped++; continue; }
+      const id = "bsm-" + m.id;
+      if (byId(id) || S.deleted[id]) { skipped++; continue; } // 取り込み済み、またはThink BSで削除済み
+      const body = typeof m.body === "string" ? m.body : "";
+      const titleText = typeof m.titleText === "string" ? m.titleText.trim() : "";
+      const upd = Number(m.updatedAt) > 0 ? Number(m.updatedAt) : Date.now();
+      const dt = okDt(m.dt) ? m.dt : toDt(upd);
+      const images = [];
+      for (const u of (Array.isArray(m.photos) ? m.photos : []).slice(0, 3)) {
+        if (typeof u !== "string" || !/^data:image\/(jpeg|png|webp);base64,/.test(u)) continue;
+        const iid = uid(); await store.putImg({ id: iid, data: u }); imgCache.set(iid, u);
+        images.push({ id: iid, driveId: null }); photos++;
+      }
+      ensureFolder(MEMO_FOLDER);
+      const idea = {
+        id, title: titleText || body.trim().split("\n")[0].slice(0, 30) || "無題のメモ", memo: body, folder: MEMO_FOLDER,
+        tags: ["BSメモ"], images, related: [], createdAt: dtDate(dt).getTime(), updatedAt: upd, syncAt: Date.now(), dt
+      };
+      S.ideas.push(idea); await store.putIdea(idea); added++;
+    }
+    await saveMeta(); await store.set("bsmemoImportedAt", Date.now()); render();
+    const parts = [`${added}件を「メモ」フォルダに取り込みました(写真${photos}枚)。`];
+    if (skipped) parts.push(`取り込み済み・削除済みの${skipped}件は飛ばしました。`);
+    if (failed) parts.push(`${failed}件は読み込めませんでした。もう一度押すと再挑戦します。`);
+    setImportMsg(parts.join(""));
+    toast(`BSメモから${added}件を取り込みました`);
+    sync();
+  } catch (e) {
+    if (e.status === 401) setImportMsg("Googleとの接続が切れました。もう一度押してください。");
+    else if (e.status === 403) setImportMsg("BSメモのデータを読む許可がありません。もう一度押して許可してください。");
+    else setImportMsg("取り込みに失敗しました:" + (e.message || e));
+  } finally { importing = false; }
 }
 
 /* ---------- 同期の表示 ---------- */
@@ -895,6 +1018,15 @@ async function drawSyncDialog() {
       <dt>最後の同期</dt><dd>${last ? fmt(last) + " " + hm(last) : "まだありません"}</dd>
       ${unsent ? `<dt>未送信の画像</dt><dd>${unsent}枚</dd>` : ""}
       <dt>保存先</dt><dd>${folderId ? `<a href="https://drive.google.com/drive/folders/${esc(folderId)}" target="_blank" rel="noopener" style="color:var(--accent)">Googleドライブの「Think BS」フォルダ</a>` : "Googleドライブの「Think BS」フォルダ"}</dd></dl>`;
+  if (CFG.clientId) {
+    const at = await store.get("bsmemoImportedAt");
+    $("syBody").insertAdjacentHTML("beforeend", `<div class="import">
+      <p class="section-label">BSメモから引き越し</p>
+      <p class="hint">BSメモのメモと写真を、日時はそのままで「メモ」フォルダに取り込みます。何度押しても、同じメモが二重に入ることはありません。初回だけ、Googleで「アプリの設定データ」を読む許可を求められます。</p>
+      <p class="hint" id="impMsg">${esc(importMsg || (at ? "前回の取り込み:" + fmt(at) + " " + hm(at) : ""))}</p>
+      <button class="btn" type="button" id="impBtn">BSメモから取り込む</button></div>`);
+    $("impBtn").onclick = startImport;
+  }
   const btns = [];
   if (CFG.clientId) {
     if (tokenValid()) btns.push(`<button class="btn danger" type="button" id="syOff">接続を解除</button><span class="spacer"></span><button class="btn primary" type="button" id="syNow">今すぐ同期</button>`);

@@ -50,7 +50,10 @@
   <main class="content">
     <div class="listhead">
       <div><h1 id="heading">すべてのアイデア</h1><div class="count" id="count"></div></div>
-      <div class="filters" id="activeFilters"></div>
+      <div class="filters"><span id="activeFilters" class="filters"></span>
+        <label class="sortlab" for="sortSel">並び</label>
+        <select id="sortSel" class="sortsel"><option value="date">日付順</option><option value="updated">更新順</option></select>
+      </div>
     </div>
     <div id="items"></div>
   </main>
@@ -73,6 +76,9 @@
         <button type="button" id="chPhoto">
           <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>
           写真から<span>撮影・画像を選ぶ</span></button>
+        <button type="button" id="chQuick">
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M13 2 4 14h7l-1 8 9-12h-7z"/></svg>
+          クイックメモ<span>書いてすぐ保存</span></button>
         <button type="button" id="chSketch">
           <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 20l4-1 11-11-3-3L5 16z"/><path d="M14 6l3 3"/></svg>
           手書きから<span>ペンで描く</span></button>
@@ -99,6 +105,8 @@
         <textarea class="inp" id="fMemo" placeholder="思いついたこと、気づいた点、次にやることなど"></textarea>
       </div>
       <div class="two">
+        <label class="f" for="fDt">日時
+          <input class="inp" id="fDt" type="datetime-local"></label>
         <label class="f" for="fFolder">フォルダ
           <select class="inp" id="fFolder"></select></label>
         <div class="f" id="newFolderWrap" hidden>
@@ -140,6 +148,25 @@
       <button class="btn primary" type="button" id="dtEdit">編集</button>
     </div>
   </div>
+</div>
+
+<!-- クイックメモ -->
+<div class="overlay" id="ovQuick" hidden>
+  <form class="dialog small" role="dialog" aria-modal="true" aria-labelledby="qhTitle" id="qForm">
+    <div class="dhead"><h2 id="qhTitle">クイックメモ</h2><span class="hint" id="qDt"></span><button class="iconbtn" type="button" data-close aria-label="閉じる">✕</button></div>
+    <div class="dbody">
+      <label class="f" for="qTitle">表題(なくても可)
+        <input class="inp" id="qTitle" maxlength="80" placeholder="例:キャブ部品の在庫確認"></label>
+      <label class="f" for="qBody">本文
+        <textarea class="inp" id="qBody" placeholder="思いついたことをそのまま"></textarea></label>
+      <p class="hint">「メモ」フォルダに今の日時で保存します。写真やタグは「詳しく書く」から付けられます。</p>
+    </div>
+    <div class="dfoot">
+      <button class="btn" type="button" id="qMore">詳しく書く</button>
+      <span class="spacer"></span>
+      <button class="btn primary" type="submit">保存</button>
+    </div>
+  </form>
 </div>
 
 <!-- 削除の確認 -->
